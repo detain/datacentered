@@ -124,7 +124,12 @@ $web->onWorkerStart = function ($worker) {
     } else {
         $mysql_db = new \Workerman\MySQL\Connection(isset($db_config['db_hosts']) ? $db_config['db_hosts'][count($db_config['db_hosts']) - 1] : $db_config['db_host'], $db_config['db_port'], $db_config['db_user'], $db_config['db_pass'], $db_config['db_name'], 'utf8mb4');
     }
-    $zone_db = new \Workerman\MySQL\Connection(ZONEMTA_MYSQL_HOST, ZONEMTA_MYSQL_PORT, ZONEMTA_MYSQL_USERNAME, ZONEMTA_MYSQL_PASSWORD, ZONEMTA_MYSQL_DB, 'utf8mb4');
+    // Lazy: the ZoneMTA DB is only needed by Web/logger.php. Connecting here
+    // made an unreachable ZoneMTA host throw out of onWorkerStart, so every
+    // WebServer worker (which also serves queue.php / trigger_payment.php)
+    // crash-looped for the whole outage. See LazyMysqlConnection.
+    require_once __DIR__.'/LazyMysqlConnection.php';
+    $zone_db = new \LazyMysqlConnection(ZONEMTA_MYSQL_HOST, ZONEMTA_MYSQL_PORT, ZONEMTA_MYSQL_USERNAME, ZONEMTA_MYSQL_PASSWORD, ZONEMTA_MYSQL_DB, 'utf8mb4', 'zone_db');
     $GLOBALS['log_queries'] = false;
     $GLOBALS['disable_db_queries'] = true;
     require_once '/home/my/include/functions.inc.php';

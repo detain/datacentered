@@ -95,19 +95,34 @@ if (count($doc) > 0) {
         $out['doc'] = json_encode($doc);
     }
 }
-$insertId = $zone_db
-    ->insert('mail_'.$table)
-    ->cols($out)
-    ->query();
-if (count($doc) > 0) {
-    if ($table == 'senderdelivered') {
-        $extra = [
-            'senderdelivered_id' => $insertId,
-            'doc' => json_encode($doc)
-        ];
-        $insertExtraId = $zone_db
-            ->insert('mail_'.$table.'_extra')
-            ->cols($extra)
-            ->query();
+// $zone_db is a LazyMysqlConnection (start_web.php): it connects on this first
+// query and, while ZoneMTA's DB is unreachable, throws a \PDOException right
+// away instead of blocking the WebServer. It logs the outage once itself, so a
+// connection failure gets a one-line reply; any other SQL error is logged here.
+// Either way exec_php_file() no longer puts a stack trace in the response body.
+try {
+    $insertId = $zone_db
+        ->insert('mail_'.$table)
+        ->cols($out)
+        ->query();
+    if (count($doc) > 0) {
+        if ($table == 'senderdelivered') {
+            $extra = [
+                'senderdelivered_id' => $insertId,
+                'doc' => json_encode($doc)
+            ];
+            $insertExtraId = $zone_db
+                ->insert('mail_'.$table.'_extra')
+                ->cols($extra)
+                ->query();
+        }
     }
+} catch (\PDOException $e) {
+    if (\LazyMysqlConnection::isConnectionError($e)) {
+        echo 'logger: zone_db unavailable';
+        return;
+    }
+    Worker::safeEcho('logger: mail_'.$table.' insert failed: '.$e->getMessage()."\n");
+    echo 'logger: insert failed';
+    return;
 }
