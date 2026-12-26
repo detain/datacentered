@@ -105,6 +105,19 @@ class MemcachedQueueMasterUpdateTest extends TestCase
         $this->assertEquals(['vps_ram' => 128000], $this->written($updates[2]));
     }
 
+    /** zfs_arc_max was looked for under a misspelled name, so it was never stored */
+    public function testEveryZfsValueOfAReportIsStored(): void
+    {
+        $this->report(['zfs_arc_size' => 8000, 'zfs_arc_min' => 1000, 'zfs_arc_max' => 16000, 'zfs_arc_reclaimable' => 7000]);
+        $this->report(['load' => 9]);
+
+        memcached_queue_task([]);
+
+        $updates = $this->db->callsLike('UPDATE `vps_masters`');
+        $this->assertEquals(['vps_zfs_arc_size' => 8000, 'vps_zfs_arc_min' => 1000, 'vps_zfs_arc_max' => 16000, 'vps_zfs_arc_reclaimable' => 7000], $this->written($updates[0]));
+        $this->assertSame($updates[1]['sql'], $updates[0]['sql'], 'zfs_arc_max is part of the one fixed statement');
+    }
+
     public function testUnchangedColumnsKeepTheRowsOwnValue(): void
     {
         $this->report(['hdfree' => 300]);

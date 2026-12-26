@@ -63,7 +63,7 @@ function memcached_queue_update_master($db, string $prefix, int $id, array $valu
         'load', 'hdfree', 'iowait', 'hdsize', 'bits', 'ram', 'cpu_model', 'cpu_mhz', 'kernel', 'raid_building',
         'cores', 'raid_status', 'mounts', 'drive_type', 'ram_free', 'cpu_usage', 'cpu_iowait', 'cpu_steal',
         'cpu_steal_norm', 'run_queue_norm', 'cpu_capacity', 'cpu_capacity_max', 'io_pressure', 'cpu_pressure',
-        'mem_pressure', 'total_pressure', 'zfs_arc_size', 'zfs_arc_min', 'zfs_arc_reclaimable'
+        'mem_pressure', 'total_pressure', 'zfs_arc_size', 'zfs_arc_min', 'zfs_arc_max', 'zfs_arc_reclaimable'
     ];
     $update = $db->update($prefix.'_masters');
     $binds = [];
@@ -510,7 +510,7 @@ function memcached_queue_task($args)
                             'total_pressure'      => ['total_pressure'],
                             'zfs_arc_size'        => ['zfs_arc_size'],
                             'zfs_arc_min'         => ['zfs_arc_min'],
-                            'zfs_arc_mac'         => ['zfs_arc_mac'],
+                            'zfs_arc_max'         => ['zfs_arc_max'],
                             'zfs_arc_reclaimable' => ['zfs_arc_reclaimable'],
                         ];
                         foreach ($metricFields as $column => $sourceKeys) {
