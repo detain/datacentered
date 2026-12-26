@@ -43,6 +43,43 @@ function memcached_queue_requeue_tail(array $batchItems, int $fromIndex, string 
     }
 }
 
+/**
+ * Write changed host columns to <prefix>_masters with one fixed statement.
+ *
+ * Naming only the changed columns made about 2,770 different statements, which
+ * filled MySQL's statement digest table. Every column is listed now; an unchanged
+ * one is bound as NULL and keeps what the row holds at that moment. The value
+ * held here is never written back: it comes from a cache up to an hour old.
+ *
+ * @param \Workerman\MySQL\Connection $db
+ * @param string $prefix 'vps'|'qs'
+ * @param int    $id     host id
+ * @param array  $values changed columns => new values (never null)
+ * @return int rows changed
+ */
+function memcached_queue_update_master($db, string $prefix, int $id, array $values): int
+{
+    $fields = [
+        'load', 'hdfree', 'iowait', 'hdsize', 'bits', 'ram', 'cpu_model', 'cpu_mhz', 'kernel', 'raid_building',
+        'cores', 'raid_status', 'mounts', 'drive_type', 'ram_free', 'cpu_usage', 'cpu_iowait', 'cpu_steal',
+        'cpu_steal_norm', 'run_queue_norm', 'cpu_capacity', 'cpu_capacity_max', 'io_pressure', 'cpu_pressure',
+        'mem_pressure', 'total_pressure', 'zfs_arc_size', 'zfs_arc_min', 'zfs_arc_reclaimable'
+    ];
+    $update = $db->update($prefix.'_masters');
+    $binds = [];
+    foreach ($fields as $field) {
+        $col = $prefix.'_'.$field;
+        $update->set($col, 'coalesce(:'.$col.', '.$col.')');
+        $binds[$col] = $values[$col] ?? null;
+    }
+    // A column missing from the list is still written, as a statement of its own shape.
+    foreach (array_diff_key($values, $binds) as $col => $value) {
+        $update->set($col, ':'.$col);
+        $binds[$col] = $value;
+    }
+    return (int)$update->where($prefix.'_id='.$id)->bindValues($binds)->query();
+}
+
 function memcached_queue_task($args)
 {
     //require_once '/home/my/include/functions.inc.php';
@@ -421,7 +458,6 @@ function memcached_queue_task($args)
                                 \QueueStore::putValue($key, $servers[$field]);
                             }
                         }
-                        $cols = [];
                         $values = [];
                         // Minimum change threshold to avoid InnoDB Cluster certification
                         // conflicts from trivial updates (e.g., load changing by 0.01)
@@ -444,7 +480,6 @@ function memcached_queue_task($args)
                                 if (isset($minChangeThreshold[$field]) && abs($newVal - $oldVal) < $minChangeThreshold[$field]) {
                                     continue;
                                 }
-                                $cols[] = $prefix.'_'.$field;
                                 $values[$prefix.'_'.$field] = $newVal;
                                 $server[$prefix.'_'.$field] = $newVal;
                             }
@@ -498,21 +533,16 @@ function memcached_queue_task($args)
                             if ($oldVal !== null && isset($minChangeThreshold[$column]) && abs($value - $oldVal) < $minChangeThreshold[$column]) {
                                 continue;  // Below threshold
                             }
-                            $cols[] = $col;
                             $values[$col] = $value;
                             $server[$col] = $value;
                         }
-                        if (count($cols) > 0) {
+                        if (count($values) > 0) {
                             // Add small random delay before DB update to reduce InnoDB Cluster
                             // certification contention when multiple workers hit same row
                             usleep(rand(5000, 20000));  // 5-20ms random delay
                             $affected = 0;
-                            $dbRetry(function () use (&$worker_db, &$affected, $prefix, $server, $cols, $values) {
-                                $affected = $worker_db->update($prefix.'_masters')
-                                    ->cols($cols)
-                                    ->where($prefix.'_id='.$server[$prefix.'_id'])
-                                    ->bindValues($values)
-                                    ->query();
+                            $dbRetry(function () use (&$worker_db, &$affected, $prefix, $server, $values) {
+                                $affected = memcached_queue_update_master($worker_db, $prefix, (int)$server[$prefix.'_id'], $values);
                             });
                             // Self-heal a stale IP->row mapping. The <module>_masters:<ip>
                             // cache below is re-set from memory with a fresh 3600s TTL on
@@ -537,12 +567,8 @@ function memcached_queue_task($args)
                                 });
                                 if (is_array($fresh) && (int)$fresh[$prefix.'_id'] !== (int)$server[$prefix.'_id']) {
                                     $freshId = (int)$fresh[$prefix.'_id'];
-                                    $dbRetry(function () use (&$worker_db, $prefix, $freshId, $cols, $values) {
-                                        $worker_db->update($prefix.'_masters')
-                                            ->cols($cols)
-                                            ->where($prefix.'_id='.$freshId)
-                                            ->bindValues($values)
-                                            ->query();
+                                    $dbRetry(function () use (&$worker_db, $prefix, $freshId, $values) {
+                                        memcached_queue_update_master($worker_db, $prefix, $freshId, $values);
                                     });
                                     foreach ($values as $col => $val) {
                                         $fresh[$col] = $val;

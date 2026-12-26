@@ -5916,11 +5916,9 @@ class Events
             return;
         }
         self::$processingLockToken = $token;
-        // NOTE: For performance, ensure queue_log has a compound index on (history_section, history_new_value).
-        // Verified in staging with: SHOW INDEX FROM queue_log WHERE Key_name = 'idx_boardctl_pending';
-        // If missing, run: ALTER TABLE queue_log ADD INDEX idx_boardctl_pending (history_section, history_new_value);
-        // This index also benefits similar queries at boardctl_queue_timer, boardctl_startup_reap,
-        // and processing_queue_reaper.
+        // Uses the queue_log index idx_section_value_ts (history_section, history_new_value(16),
+        // history_timestamp), as do boardctl_queue_timer, boardctl_startup_reap,
+        // and processing_queue_reaper. Compare history_new_value to a plain string to keep it usable.
         try {
             $results = self::$db->select('*')->from('queue_log')->where("history_section='process_payment' and history_new_value='pending'")->query();
         } catch (\Exception $e) {
@@ -6343,15 +6341,15 @@ class Events
              * needs a second aliased reference to queue_log; query() still hands back
              * the same array of assoc rows the builder did.
              *
-             * The vps_id predicate is the loop's own "no vps id in db matching" skip,
-             * moved into SQL so those rows are not fetched every 30 seconds. It is
-             * deliberately not a bare "vps_id is not null": that is only the skip
-             * condition for a numeric history_type. A non-numeric one ("vpsNNN") never
-             * joins to a vps row, so it always has a null vps_id, and the loop's else
-             * branch reads the host id out of the string instead. Nothing writes those
-             * into vpsqueue any more - they only exist under the legacy vpsqueueold
-             * section - but matching the loop exactly costs nothing and keeps the
-             * branch reachable if that ever changes.
+             * The vps_server predicate drops what the loop skips anyway: a row whose
+             * vps is gone, or whose vps has no host (about 1,250 stuck destroy rows,
+             * 1.4 MB fetched every 30 seconds). It is deliberately not a bare
+             * "vps_server is not null": that only holds for a numeric history_type. A
+             * non-numeric one ("vpsNNN") never joins to a vps row, so it always has a
+             * null vps_server, and the loop's else branch reads the host id out of the
+             * string instead. Nothing writes those into vpsqueue any more - they only
+             * exist under the legacy vpsqueueold section - but matching the loop
+             * exactly costs nothing and keeps the branch reachable if that ever changes.
              */
             $results = self::$db->query(
                 'select queue_log.*, vps.* from queue_log'
@@ -6359,7 +6357,7 @@ class Events
                 .' left join queue_log done on done.history_type=queue_log.history_id'
                 ." and done.history_section='vpsqueuedone'"
                 ." where queue_log.history_section='vpsqueue' and done.history_id is null"
-                ." and (vps_id is not null or queue_log.history_type not regexp '^[0-9]+\$')"
+                ." and (vps_server is not null or queue_log.history_type not regexp '^[0-9]+\$')"
             );
         } catch (\Exception $e) {
             Worker::safeEcho("vps_queue_timer DB error: {$e->getMessage()}\n");
@@ -6961,11 +6959,9 @@ class Events
                 return;
             }
         }
-        // NOTE: For performance, ensure queue_log has a compound index on (history_section, history_new_value).
-        // Verified in staging with: SHOW INDEX FROM queue_log WHERE Key_name = 'idx_boardctl_pending';
-        // If missing, run: ALTER TABLE queue_log ADD INDEX idx_boardctl_pending (history_section, history_new_value);
-        // This index also benefits similar queries at processing_queue_timer, boardctl_startup_reap,
-        // and processing_queue_reaper.
+        // Uses the queue_log index idx_section_value_ts (history_section, history_new_value(16),
+        // history_timestamp), as do processing_queue_timer, boardctl_startup_reap,
+        // and processing_queue_reaper. Compare history_new_value to a plain string to keep it usable.
         try {
             $results = self::$db->select('*')->from('queue_log')->where("history_section='boardctl' and history_new_value='pending'")->query();
         } catch (\Exception $e) {

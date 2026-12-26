@@ -328,7 +328,17 @@ if (isset($_POST['action']) && $_POST['action'] == 'map') {
         try {
             if (false === $vpsMaster) {
                 echo "Bad IP {$ip}";
-            } elseif (false !== $results = $mysql_db->select('*')->from('queue_log')->leftJoin('vps', 'vps_id=history_type')->where('history_section="vpsqueue" and vps_server=:id')->bindValues(['id' => $vpsMaster['vps_id']])->query()) {
+            } elseif (false !== $results = $mysql_db->query(
+                // Start from the services that have something queued. Starting from
+                // queue_log read every queued row of all hosts on each poll.
+                'select queue_log.*, vps.*'
+                ." from (select distinct history_type from queue_log where history_section='vpsqueue') queued"
+                .' join vps on vps_id=queued.history_type'
+                ." join queue_log on queue_log.history_section='vpsqueue' and queue_log.history_type=queued.history_type"
+                .' where vps_server=:id'
+                .' order by queue_log.history_type, queue_log.history_id',
+                ['id' => $vpsMaster['vps_id']]
+            )) {
                 function_requirements('vps_queue_handler');
                 foreach ($results as $result) {
                     echo vps_queue_handler($vpsMaster, 'get_queue', $result);
@@ -378,7 +388,17 @@ if (isset($_POST['action']) && $_POST['action'] == 'map') {
         try {
             if (false === $qsMaster) {
                 echo "Bad IP {$ip}";
-            } elseif (false !== $results = $mysql_db->select('*')->from('queue_log')->leftJoin('quickservers', 'qs_id=history_type')->where('history_section="quickserversqueue" and qs_server=:id')->bindValues(['id' => $qsMaster['qs_id']])->query()) {
+            } elseif (false !== $results = $mysql_db->query(
+                // Start from the services that have something queued. Starting from
+                // queue_log read every queued row of all hosts on each poll.
+                'select queue_log.*, quickservers.*'
+                ." from (select distinct history_type from queue_log where history_section='quickserversqueue') queued"
+                .' join quickservers on qs_id=queued.history_type'
+                ." join queue_log on queue_log.history_section='quickserversqueue' and queue_log.history_type=queued.history_type"
+                .' where qs_server=:id'
+                .' order by queue_log.history_type, queue_log.history_id',
+                ['id' => $qsMaster['qs_id']]
+            )) {
                 function_requirements('qs_queue_handler');
                 foreach ($results as $result) {
                     echo qs_queue_handler($qsMaster, 'get_queue', $result);
